@@ -11,7 +11,7 @@ import { deleteProject, enhanceFrames, removeEnhancement, renameProject, rerunEx
 
 export type FrameView = {
   id: string; t: number; shot: number; sm: string; md: string; lg: string; full: string;
-  enhMd: string | null; enhLg: string | null; enhFull: string | null; w: number; h: number; ew: number | null; eh: number | null; method: string | null; blur: string | null;
+  enhSm: string | null; enhMd: string | null; enhLg: string | null; enhFull: string | null; w: number; h: number; ew: number | null; eh: number | null; method: string | null; blur: string | null;
   sharpness: number; exposure: number; tech: number; ai: number | null; score: number;
   area: string | null; shotType: string | null; caption: string | null; tags: string[]; note: string | null; palette: string[];
   picked: boolean; starred: boolean; rejected: boolean; saved: string | null;
@@ -124,6 +124,7 @@ export function Review({ project: p, frames, categories, designs, saved, hasClau
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            {counts.picked > 0 && <EnhanceMenu hasReplicate={hasReplicate} disabled={pending} label={`Fix all ${counts.picked}`} onPick={(m) => act(() => enhanceFrames(p.id, frames.filter((f) => f.picked).map((f) => f.id), m))} />}
             {counts.picked > 0 && <a href={zipHref("version=best")} className="btn-dark"><Download className="h-4 w-4" strokeWidth={1.5} />Download set (ZIP)</a>}
             <button type="button" onClick={() => setPanel(panel === "settings" ? null : "settings")} aria-expanded={panel === "settings"} className="btn-light"><Settings2 className="h-4 w-4" strokeWidth={1.5} />Settings</button>
             <button type="button" disabled={pending} onClick={() => { if (confirmDelete()) act(() => deleteProject(p.id)); }} className="btn-ghost text-danger" aria-label="Delete extraction"><Trash2 className="h-4 w-4" strokeWidth={1.5} /></button>
@@ -159,6 +160,9 @@ export function Review({ project: p, frames, categories, designs, saved, hasClau
 
         {/* Facts */}
         {frames.length > 0 && <Facts stats={p.stats} frames={frames.length} />}
+        {p.stats.lowQuality && !processing && (
+          <p className="mt-4 border border-gold/40 bg-gold/10 px-4 py-3 text-sm">This video is dark or soft throughout, so these are its best available moments.{p.stats.autoFixed ? ` ${p.stats.autoFixed} photos are being fixed automatically; compare before and after in each photo.` : " Use “Fix all” above to brighten and sharpen them."}{!hasReplicate && " For stronger results, add a Replicate token under Integrations and use AI deblur."}</p>
+        )}
         {p.stats.aiSkipped && !processing && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border border-gold/40 bg-gold/10 px-4 py-3 text-sm">
             <span>{p.stats.aiSkipped}</span>
@@ -214,9 +218,9 @@ export function Review({ project: p, frames, categories, designs, saved, hasClau
             <li key={f.id} className={`group relative border bg-ivory transition-colors ${sel.has(f.id) ? "border-ink ring-1 ring-ink" : "border-line"} ${f.rejected ? "opacity-60" : ""}`}>
               <button type="button" onClick={() => setOpen(f.id)} className="block w-full text-left" aria-label={`Open frame at ${fmtTime(f.t)}${f.area ? `, ${AREA_LABEL[f.area]}` : ""}`}>
                 <div className="relative overflow-hidden bg-sand" style={{ aspectRatio: `${f.w} / ${f.h}`, backgroundImage: f.blur ? `url(${f.blur})` : undefined, backgroundSize: "cover" }}>
-                  <img src={f.sm} alt={f.caption ?? ""} loading="lazy" className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.03]" />
+                  <img src={f.enhSm ?? f.sm} alt={f.caption ?? ""} loading="lazy" className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.03]" />
                   <span className="absolute bottom-1.5 left-1.5 bg-ink/70 px-1.5 py-0.5 text-[10px] tabular-nums text-ivory">{fmtTime(f.t)}</span>
-                  {f.enhFull && <span className="absolute bottom-1.5 right-1.5 bg-gold px-1.5 py-0.5 text-[10px] text-ink">{f.ew}px</span>}
+                  {f.enhFull && <span className="absolute bottom-1.5 right-1.5 flex items-center gap-1 bg-gold px-1.5 py-0.5 text-[10px] text-ink"><Sparkles className="h-3 w-3" />{f.method?.includes("2x") || f.method === "ai-restore" ? `Fixed · ${f.ew}px` : f.method?.includes("4x") ? `${f.ew}px` : "Fixed"}</span>}
                   {enhancing.has(f.id) && <span className="absolute inset-0 grid place-items-center bg-ink/40 text-xs text-ivory"><span className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Enhancing {enhancing.get(f.id)!.progress}%</span></span>}
                 </div>
                 <div className="px-2.5 pb-2.5 pt-2">
@@ -297,6 +301,7 @@ function Title({ id, title }: { id: string; title: string }) {
 function Facts({ stats: s, frames }: { stats: StudioStats; frames: number }) {
   const items = [
     s.sampled && [s.sampled.toLocaleString(), "frames measured"],
+    s.cropped && ["Trimmed", "black bars removed"],
     s.shots && [s.shots, "shots detected"],
     s.segments && [s.segments, "camera positions"],
     [frames, "full-resolution frames"],
@@ -321,12 +326,12 @@ function BarBtn({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElem
   return <button type="button" {...rest} className="flex min-h-10 items-center gap-2 px-3 text-[12px] uppercase tracking-[0.14em] hover:bg-ivory/10 disabled:opacity-50">{children}</button>;
 }
 
-function EnhanceMenu({ hasReplicate, disabled, onPick, dark }: { hasReplicate: boolean; disabled: boolean; onPick: (m: EnhanceMethod) => void; dark?: boolean }) {
+function EnhanceMenu({ hasReplicate, disabled, onPick, dark, label = "Enhance" }: { hasReplicate: boolean; disabled: boolean; onPick: (m: EnhanceMethod) => void; dark?: boolean; label?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="relative">
       <button type="button" disabled={disabled} aria-expanded={open} onClick={() => setOpen(!open)}
-        className={dark ? "flex min-h-10 items-center gap-2 px-3 text-[12px] uppercase tracking-[0.14em] hover:bg-ivory/10 disabled:opacity-50" : "btn-light"}><Sparkles className="h-4 w-4" />Enhance</button>
+        className={dark ? "flex min-h-10 items-center gap-2 px-3 text-[12px] uppercase tracking-[0.14em] hover:bg-ivory/10 disabled:opacity-50" : "btn-light"}><Sparkles className="h-4 w-4" />{label}</button>
       {open && (
         <div className={`absolute z-50 w-80 border border-line bg-ivory p-1 text-ink shadow-xl ${dark ? "bottom-full mb-2" : "right-0 top-full mt-2"}`}>
           {(Object.entries(ENHANCE_METHODS) as [EnhanceMethod, (typeof ENHANCE_METHODS)[EnhanceMethod]][]).map(([k, m]) => {
@@ -457,7 +462,7 @@ function Lightbox({ frames, id, onClose, onMove, video, hasReplicate, pending, e
             {(["photo", "compare", "video"] as const).map((m) => (
               <button key={m} type="button" disabled={m === "compare" && !f.enhFull} aria-pressed={mode === m} onClick={() => setMode(m)}
                 className={`min-h-10 px-3 text-[12px] uppercase tracking-[0.14em] disabled:opacity-30 ${mode === m ? "bg-ivory text-ink" : "hover:bg-ivory/10"}`}>
-                {m === "photo" ? "Photo" : m === "compare" ? "Original vs enhanced" : "In the video"}
+                {m === "photo" ? "Photo" : m === "compare" ? "Before / after" : "In the video"}
               </button>
             ))}
             <span className="ml-auto text-xs tabular-nums text-ivory/60">{i + 1} / {frames.length}</span>
@@ -465,7 +470,7 @@ function Lightbox({ frames, id, onClose, onMove, video, hasReplicate, pending, e
           </div>
           <div className="relative flex min-h-0 flex-1 items-center justify-center p-3 md:p-6">
             {mode === "photo" && <img src={f.enhLg ?? f.lg} alt={f.caption ?? `Frame at ${fmtTime(f.t)}`} className="max-h-full max-w-full object-contain" />}
-            {mode === "compare" && f.enhLg && <div className="w-full max-w-[min(100%,calc((100dvh-10rem)*1.78))]"><BeforeAfter before={f.lg} after={f.enhLg} beforeLabel="Original frame" afterLabel={ENHANCE_METHODS[f.method as EnhanceMethod]?.label ?? "Enhanced"} alt={f.caption ?? "Frame"} /></div>}
+            {mode === "compare" && f.enhLg && <div className="w-full max-w-[min(100%,calc((100dvh-10rem)*1.78))]"><BeforeAfter before={f.lg} after={f.enhLg} beforeLabel="As recorded" afterLabel={ENHANCE_METHODS[f.method as EnhanceMethod]?.label ?? "Enhanced"} alt={f.caption ?? "Frame"} /></div>}
             {mode === "video" && (
               <div className="grid w-full gap-3 md:grid-cols-2">
                 <figure><video ref={vid} src={video} controls muted playsInline preload="metadata" onLoadedMetadata={(e) => (e.currentTarget.currentTime = f.t)} className="w-full bg-black" /><figcaption className="mt-1 text-xs text-ivory/60">Source video at {fmtTime(f.t)}. Scrub to see the moments around it.</figcaption></figure>

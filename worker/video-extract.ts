@@ -9,6 +9,7 @@ import { getSecret } from "../src/lib/secrets";
 import { enqueue } from "../src/lib/jobs";
 import { parseSettings, THOROUGHNESS, type StudioStats } from "../src/lib/video-studio";
 import { localCopy } from "./files";
+import { queueAutoFix } from "./frame-enhance";
 import { PermanentError, type Ctx } from "./types";
 
 const run = promisify(execFile);
@@ -17,7 +18,7 @@ const run = promisify(execFile);
 /* Probing                                                              */
 /* ------------------------------------------------------------------ */
 
-type Probe = { width: number; height: number; fps: number; duration: number };
+type Probe = { width: number; height: number; fps: number; duration: number; crop?: string };
 
 export async function probe(file: string): Promise<Probe> {
   const { stdout } = await run("ffprobe", [
@@ -40,6 +41,27 @@ export async function probe(file: string): Promise<Probe> {
   const duration = Number(j.format?.duration ?? 0);
   if (!duration) throw new PermanentError("Could not read the video duration. The file may be incomplete.");
   return rot === 90 ? { width: s.height, height: s.width, fps, duration } : { width: s.width, height: s.height, fps, duration };
+}
+
+/** Finds letterbox / pillarbox black bars so photographs are not framed with them. */
+async function detectCrop(file: string, p: Probe, from: number, to: number): Promise<Probe> {
+  const span = Math.max(1, to - from);
+  const step = Math.max(1, span / 40);
+  try {
+    const { stderr } = await run("ffmpeg", [
+      "-v", "info", "-nostdin", ...(from > 0 ? ["-ss", from.toFixed(2)] : []), "-i", file, "-t", span.toFixed(2),
+      "-an", "-sn", "-vf", `fps=${(1 / step).toFixed(4)},cropdetect=limit=24:round=2:reset=0`, "-f", "null", "-",
+    ], { maxBuffer: 16 * 1024 * 1024 });
+    const all = [...stderr.matchAll(/crop=(\d+):(\d+):(\d+):(\d+)/g)];
+    const last = all[all.length - 1];
+    if (!last) return p;
+    const [w, h, x, y] = last.slice(1).map(Number);
+    const kept = (w * h) / (p.width * p.height);
+    if (kept > 0.97 || w < p.width * 0.2 || h < p.height * 0.2 || w < 160 || h < 160) return p;
+    return { ...p, width: w, height: h, crop: `crop=${w}:${h}:${x}:${y}` };
+  } catch {
+    return p;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -72,7 +94,7 @@ function exposureStats(g: Uint8Array, hist: Float64Array) {
     hist[v >> 4]++;
   }
   for (let i = 0; i < 16; i++) hist[i] /= g.length;
-  return { mean: sum / g.length, clipped: (dark + bright) / g.length };
+  return { mean: sum / g.length, dark: dark / g.length, bright: bright / g.length };
 }
 
 /** 9×8 difference hash from a small box-filtered thumbnail. */
@@ -113,7 +135,8 @@ type Sample = {
   t: number;
   sharp: number;
   mean: number;
-  clipped: number;
+  dark: number;
+  bright: number;
   motion: number;
   cut: number;
   hash: readonly [number, number];
@@ -129,7 +152,7 @@ async function analyse(file: string, p: Probe, sampleFps: number, from: number, 
     ...(from > 0 ? ["-ss", from.toFixed(3)] : []),
     "-i", file,
     ...(to < p.duration ? ["-t", span.toFixed(3)] : []),
-    "-an", "-sn", "-vf", `fps=${sampleFps},scale=${W}:${H}:flags=area,format=gray`,
+    "-an", "-sn", "-vf", `${p.crop ? p.crop + "," : ""}fps=${sampleFps},scale=${W}:${H}:flags=area,format=gray`,
     "-f", "rawvideo", "pipe:1",
   ];
   const ff = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
@@ -147,7 +170,7 @@ async function analyse(file: string, p: Probe, sampleFps: number, from: number, 
     const idx = samples.length;
     const t = from + idx / sampleFps;
     const g = new Uint8Array(frame.buffer, frame.byteOffset, frameBytes);
-    const { mean, clipped } = exposureStats(g, hist);
+    const { mean, dark, bright } = exposureStats(g, hist);
     // 80×45 thumbnail for motion (mean absolute difference between consecutive samples)
     const tw = 80, th = Math.max(2, Math.round((80 * H) / W));
     const thumb = new Uint8Array(tw * th);
@@ -163,7 +186,7 @@ async function analyse(file: string, p: Probe, sampleFps: number, from: number, 
     }
     prevThumb = thumb;
     prevHist.set(hist);
-    samples.push({ idx, t, sharp: laplacianVariance(g, W, H), mean, clipped, motion, cut, hash: dhash(g, W, H) });
+    samples.push({ idx, t, sharp: laplacianVariance(g, W, H), mean, dark, bright, motion, cut, hash: dhash(g, W, H) });
     if (idx - lastReport >= sampleFps * 5) {
       lastReport = idx;
       await ctx.progress(5 + Math.min(55, (idx / expected) * 55), `Analysing frames: ${Math.min(100, Math.round((idx / expected) * 100))}% of the video`);
@@ -214,7 +237,7 @@ function selectCandidates(samples: Sample[], minGapSec: number, limit: number, s
   const tech = (s: Sample, i: number) => {
     const sharpN = Math.max(0, Math.min(1, (logSharp[i] - sharpLo) / Math.max(0.01, sharpHi - sharpLo)));
     const expo = 1 - Math.min(1, Math.abs(s.mean - 118) / 118) ** 2;
-    const clipPenalty = Math.min(1, s.clipped * 2.5);
+    const clipPenalty = Math.min(1, s.bright * 2.5 + Math.max(0, s.dark - 0.5));
     const steady = 1 / (1 + s.motion / (motionMed * 2));
     return 0.55 * sharpN + 0.2 * expo + 0.25 * steady - 0.35 * clipPenalty;
   };
@@ -250,9 +273,11 @@ function selectCandidates(samples: Sample[], minGapSec: number, limit: number, s
       return logSharp[c.idx] >= blurFloor;
     });
     if (!ok.length) { rejectedBlur++; continue; }
-    const exposed = ok.filter((c) => c.mean > 22 && c.mean < 236 && c.clipped < 0.45);
-    if (!exposed.length) { rejectedExposure++; continue; }
-    best.push(exposed.reduce((a, b) => (b.tech > a.tech ? b : a)));
+    // Only frames that are essentially black or white (fades, flashes) are discarded; dark venues are kept
+    // and scored lower, because they can be brightened afterwards.
+    const usable = ok.filter((c) => c.mean > 6 && c.mean < 250 && c.dark < 0.97 && c.bright < 0.9);
+    if (!usable.length) { rejectedExposure++; continue; }
+    best.push(usable.reduce((a, b) => (b.tech > a.tech ? b : a)));
   }
 
   // Remove near-duplicates, keeping the stronger frame. Same-shot frames need to differ more.
@@ -267,6 +292,16 @@ function selectCandidates(samples: Sample[], minGapSec: number, limit: number, s
     else kept.push(c);
   }
   Object.assign(stats, { rejectedBlur, rejectedExposure, rejectedDuplicate });
+  if (!kept.length) {
+    // Never come back empty-handed: take the best moments of the whole film, spaced apart.
+    stats.lowQuality = true;
+    const pool = samples.map((s) => ({ ...s, shot: shotOf[s.idx], tech: tech(s, s.idx) })).filter((c) => c.mean > 3 && c.mean < 252).sort((a, b) => b.tech - a.tech);
+    for (const c of pool) {
+      if (kept.length >= limit) break;
+      if (kept.some((k) => Math.abs(k.t - c.t) < Math.max(minGapSec, 1) || hamming(k.hash, c.hash) <= 6)) continue;
+      kept.push(c);
+    }
+  }
   // Keep the strongest, then return them in time order.
   return kept.slice(0, limit).sort((a, b) => a.t - b.t);
 }
@@ -285,7 +320,7 @@ async function grabSharpest(file: string, p: Probe, t: number, windowFrames: num
   const W = p.width, H = p.height, bytes = W * H * 3;
   const ff = spawn("ffmpeg", [
     "-v", "error", "-nostdin", "-ss", start.toFixed(3), "-i", file, "-frames:v", String(windowFrames),
-    "-an", "-sn", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+    "-an", "-sn", ...(p.crop ? ["-vf", p.crop] : []), "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
   ], { stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   ff.stderr.on("data", (d) => (stderr = (stderr + d).slice(-2000)));
@@ -328,10 +363,12 @@ export async function videoExtract(job: Job, ctx: Ctx) {
     await ctx.progress(2, "Reading the video");
     const { file, cleanup } = await localCopy(project.videoKey);
     try {
-      const p = await probe(file);
-      const from = Math.min(settings.from ?? 0, p.duration - 0.5);
-      const to = Math.min(settings.to ?? p.duration, p.duration);
+      const raw = await probe(file);
+      const from = Math.min(settings.from ?? 0, raw.duration - 0.5);
+      const to = Math.min(settings.to ?? raw.duration, raw.duration);
       if (to - from < 1) throw new PermanentError("The selected part of the video is shorter than one second.");
+      await ctx.progress(3, "Checking for black bars");
+      const p = await detectCrop(file, raw, from, to);
 
       // Poster for the project list.
       let posterKey = project.posterKey;
@@ -349,7 +386,7 @@ export async function videoExtract(job: Job, ctx: Ctx) {
       await db.extractedFrame.deleteMany({ where: { projectId } });
 
       const sampleFps = THOROUGHNESS[settings.thoroughness].sampleFps;
-      const stats: StudioStats = {};
+      const stats: StudioStats = p.crop ? { cropped: `${raw.width}×${raw.height} → ${p.width}×${p.height}` } : {};
       const samples = await analyse(file, p, sampleFps, from, to, ctx);
       stats.sampled = samples.length;
 
@@ -357,7 +394,7 @@ export async function videoExtract(job: Job, ctx: Ctx) {
       const limit = Math.min(120, Math.max(settings.targetCount * (settings.aiCurate ? 3 : 1.5), settings.targetCount + 8));
       const cands = selectCandidates(samples, settings.minGapSec, Math.round(limit), stats);
       stats.candidates = cands.length;
-      if (!cands.length) throw new PermanentError("No usable frames were found: every part of the video was too blurred, too dark or too bright.");
+      if (!cands.length) throw new PermanentError("No frames could be taken from this video: it appears to be entirely black or white.");
       await ctx.progress(62, `Extracting ${cands.length} full-resolution frames`);
 
       const window = Math.max(1, Math.min(7, Math.round(p.fps / sampleFps)));
@@ -389,7 +426,10 @@ export async function videoExtract(job: Job, ctx: Ctx) {
       // Without curation the technical ranking decides; spread picks across the timeline.
       const key = settings.aiCurate ? await getSecret("ANTHROPIC_API_KEY") : null;
       if (settings.aiCurate && !key) stats.aiSkipped = "No Anthropic API key is configured, so frames were ranked on sharpness, exposure and steadiness only.";
-      if (!key) await pickTechnical(projectId, settings.targetCount);
+      if (!key) {
+        await pickTechnical(projectId, settings.targetCount);
+        stats.autoFixed = await queueAutoFix(projectId, settings, job.createdById);
+      }
       await db.videoProject.update({ where: { id: projectId }, data: { stats, status: key ? "CURATING" : "READY" } });
       if (key) await enqueue("video.curate", { projectId }, job.createdById);
       return { ...stats, duration: p.duration, resolution: `${p.width}×${p.height}` };

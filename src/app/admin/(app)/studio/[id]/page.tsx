@@ -30,7 +30,7 @@ export default async function StudioProject({ params }: { params: Promise<{ id: 
     const ev = (f.enhancedVariants ?? {}) as Record<string, string>;
     return {
       id: f.id, t: f.timeSec, shot: f.shotIndex, sm: mediaUrl(v.sm), md: mediaUrl(v.md ?? v.sm), lg: mediaUrl(v.lg ?? v.md), full: mediaUrl(f.key),
-      enhMd: f.enhancedKey ? mediaUrl(ev.md ?? ev.sm) : null, enhLg: f.enhancedKey ? mediaUrl(ev.lg ?? ev.md) : null, enhFull: f.enhancedKey ? mediaUrl(f.enhancedKey) : null,
+      enhSm: f.enhancedKey ? mediaUrl(ev.sm) : null, enhMd: f.enhancedKey ? mediaUrl(ev.md ?? ev.sm) : null, enhLg: f.enhancedKey ? mediaUrl(ev.lg ?? ev.md) : null, enhFull: f.enhancedKey ? mediaUrl(f.enhancedKey) : null,
       w: f.width, h: f.height, ew: f.enhancedWidth, eh: f.enhancedHeight, method: f.enhanceMethod, blur: f.blurData,
       sharpness: f.sharpness, exposure: f.exposure, tech: f.techScore, ai: f.aiScore, score: f.score,
       area: f.area, shotType: f.shotType, caption: f.caption, tags: f.tags, note: f.aiNote, palette: f.palette,

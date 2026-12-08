@@ -54,6 +54,16 @@ export function SettingsFields({ value, onChange, hasClaude, compact = false }: 
           })}
         </div>
       </fieldset>
+      <div>
+        <label htmlFor="autofix" className="label">Fix the chosen photos automatically</label>
+        <select id="autofix" value={value.autoFix} onChange={(e) => set("autoFix", e.target.value as StudioSettings["autoFix"])} className="field">
+          <option value="autofix">Fix light &amp; clarity (included)</option>
+          <option value="ai-deblur">AI deblur + light fix (Replicate)</option>
+          <option value="ai-restore">AI full restore: deblur, upscale 2×, light (Replicate)</option>
+          <option value="off">Off: keep frames exactly as recorded</option>
+        </select>
+        <p className="mt-1.5 text-xs text-taupe">Originals are always kept; you can compare before and after for every photo. AI options fall back to the included fix until a Replicate token is added.</p>
+      </div>
       <label className="flex items-start gap-3 text-sm">
         <input type="checkbox" checked={value.aiCurate && hasClaude} disabled={!hasClaude} onChange={(e) => set("aiCurate", e.target.checked)} className="mt-1 h-4 w-4 accent-burgundy" />
         <span>Review frames with Claude<span className="block text-xs text-taupe">{hasClaude ? "Recognises each area and shot type, writes captions, and judges composition." : "Add an Anthropic key under Integrations to turn this on. Frames are ranked on image quality meanwhile."}</span></span>

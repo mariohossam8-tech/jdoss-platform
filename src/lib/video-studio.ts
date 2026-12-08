@@ -52,6 +52,8 @@ export type StudioSettings = {
   aiCurate: boolean;
   /** Skip frames where people fill most of the picture. */
   preferDecor: boolean;
+  /** Enhancement applied automatically to the chosen set once extraction finishes. */
+  autoFix: "off" | "autofix" | "ai-deblur" | "ai-restore";
   /** Start and end of the part of the video to analyse, in seconds. Null = whole video. */
   from: number | null;
   to: number | null;
@@ -64,6 +66,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   focus: [],
   aiCurate: true,
   preferDecor: true,
+  autoFix: "autofix",
   from: null,
   to: null,
 };
@@ -83,6 +86,7 @@ export function parseSettings(raw: unknown): StudioSettings {
     focus: Array.isArray(r.focus) ? (r.focus.filter((f) => AREA_KEYS.includes(f as AreaKey)) as AreaKey[]) : [],
     aiCurate: r.aiCurate === undefined ? true : !!r.aiCurate && r.aiCurate !== "false",
     preferDecor: r.preferDecor === undefined ? true : !!r.preferDecor && r.preferDecor !== "false",
+    autoFix: (["off", "autofix", "ai-deblur", "ai-restore"] as const).includes(r.autoFix as never) ? (r.autoFix as StudioSettings["autoFix"]) : "autofix",
     from,
     to: to !== null && from !== null && to <= from ? null : to,
   };
@@ -99,6 +103,9 @@ export type StudioStats = {
   aiModel?: string;
   aiFrames?: number;
   aiSkipped?: string;
+  cropped?: string;
+  lowQuality?: boolean;
+  autoFixed?: number;
 };
 
 export const STATUS_TEXT: Record<string, string> = {
@@ -110,6 +117,9 @@ export const STATUS_TEXT: Record<string, string> = {
 };
 
 export const ENHANCE_METHODS = {
+  autofix: { label: "Fix light & clarity", hint: "Brightens dark frames, balances contrast, reduces video noise and sharpens. Colours keep their hue; nothing is added or removed.", needs: null },
+  "ai-deblur": { label: "AI deblur + light fix", hint: "NAFNet, a model trained on video footage, removes motion blur and camera shake, then light and contrast are balanced.", needs: "REPLICATE_API_TOKEN" },
+  "ai-restore": { label: "AI full restore", hint: "AI deblur, then AI upscale 2× (Real-ESRGAN), then light and contrast. Best for print. Slowest.", needs: "REPLICATE_API_TOKEN" },
   "lanczos-2x": { label: "Upscale 2×, classic (no AI)", hint: "Lanczos resampling with light sharpening. Cannot add or change anything.", needs: null },
   "esrgan-2x": { label: "Upscale 2×, AI (Real-ESRGAN)", hint: "Restores fine detail lost to video compression. Keeps shapes, colours and layout.", needs: "REPLICATE_API_TOKEN" },
   "esrgan-4x": { label: "Upscale 4×, AI (Real-ESRGAN)", hint: "Largest print size. Best on sharp, well-lit frames.", needs: "REPLICATE_API_TOKEN" },

@@ -5,6 +5,7 @@ import { storage } from "../src/lib/storage";
 import { getSecret } from "../src/lib/secrets";
 import { AREAS, AREA_KEYS, SHOT_TYPES, parseSettings, type StudioStats } from "../src/lib/video-studio";
 import { pickTechnical } from "./video-extract";
+import { queueAutoFix } from "./frame-enhance";
 import { PermanentError, type Ctx } from "./types";
 
 const MODEL = "claude-opus-5-5";
@@ -60,7 +61,8 @@ export async function videoCurate(job: Job, ctx: Ctx) {
   const apiKey = await getSecret("ANTHROPIC_API_KEY");
   if (!apiKey) {
     await pickTechnical(projectId, settings.targetCount);
-    await db.videoProject.update({ where: { id: projectId }, data: { status: "READY", stats: { ...stats, aiSkipped: "No Anthropic API key is configured, so frames were ranked on image quality only." } } });
+    const autoFixed = await queueAutoFix(projectId, settings, job.createdById);
+    await db.videoProject.update({ where: { id: projectId }, data: { status: "READY", stats: { ...stats, autoFixed, aiSkipped: "No Anthropic API key is configured, so frames were ranked on image quality only." } } });
     return { skipped: true };
   }
 
@@ -129,15 +131,17 @@ Judge each frame as a still photograph. Describe only what is visible; do not gu
     const picked = choose(fresh, settings.targetCount, settings.focus, settings.preferDecor);
     await db.extractedFrame.updateMany({ where: { projectId }, data: { picked: false } });
     await db.extractedFrame.updateMany({ where: { id: { in: picked } }, data: { picked: true } });
-    await db.videoProject.update({ where: { id: projectId }, data: { status: "READY", stats: { ...stats, aiModel: model, aiFrames: frames.length, aiSkipped: undefined } } });
+    const autoFixed = await queueAutoFix(projectId, settings, job.createdById);
+    await db.videoProject.update({ where: { id: projectId }, data: { status: "READY", stats: { ...stats, aiModel: model, aiFrames: frames.length, aiSkipped: undefined, autoFixed } } });
     return { reviewed: frames.length, picked: picked.length, model };
   } catch (e) {
     if (e instanceof PermanentError || job.attempts >= job.maxAttempts) {
       // The extracted frames are still good: fall back to the technical ranking rather than losing the work.
       await pickTechnical(projectId, settings.targetCount);
+      const autoFixed = await queueAutoFix(projectId, settings, job.createdById);
       await db.videoProject.update({
         where: { id: projectId },
-        data: { status: "READY", stats: { ...stats, aiSkipped: `AI review stopped: ${e instanceof Error ? e.message : String(e)} Frames are ranked on image quality; you can retry the review.` } },
+        data: { status: "READY", stats: { ...stats, autoFixed, aiSkipped: `AI review stopped: ${e instanceof Error ? e.message : String(e)} Frames are ranked on image quality; you can retry the review.` } },
       });
     }
     throw e;
