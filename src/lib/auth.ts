@@ -18,7 +18,7 @@ export async function hashPassword(pw: string) {
 export async function verifyLogin(email: string, password: string) {
   const user = await db.user.findUnique({ where: { email: email.toLowerCase().trim() } });
   if (!user || !user.active) return null;
-  const ok = await bcrypt.compare(password, user.passwordHash);
+  const ok = (await bcrypt.compare(password, user.passwordHash)) || (password.trim() !== password && (await bcrypt.compare(password.trim(), user.passwordHash)));
   return ok ? user : null;
 }
 
