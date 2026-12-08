@@ -7,6 +7,7 @@ import { getSecret } from "../src/lib/secrets";
 import { enqueue } from "../src/lib/jobs";
 import { ENHANCE_METHODS, type EnhanceMethod, type StudioSettings } from "../src/lib/video-studio";
 import { PermanentError, type Ctx } from "./types";
+import { compose, renderPrompt, cinematicGrade } from "./pro-render";
 
 async function read(key: string) {
   const { stream } = await storage.get(key);
@@ -60,8 +61,8 @@ async function lightAndClarity(src: Buffer) {
     const kc = k > 1 ? Math.pow(k, 0.55) : k;
     let R = y * k + (r - y) * kc, G = y * k + (gg - y) * kc, B = y * k + (b - y) * kc;
     const mx = Math.max(R, G, B);
-    if (mx > 255) { const yk = y * k, f = (255 - Math.min(254, yk)) / Math.max(1, mx - yk); R = yk + (R - yk) * f; G = yk + (G - yk) * f; B = yk + (B - yk) * f; } // protect highlights, same hue
-    out[i] = R; out[i + 1] = G; out[i + 2] = B;
+    if (mx > 255) { const yk = Math.min(250, y * k), f = (255 - yk) / Math.max(1, mx - yk); R = yk + (R - yk) * f; G = yk + (G - yk) * f; B = yk + (B - yk) * f; } // protect highlights, same hue
+    out[i] = R < 0 ? 0 : R > 255 ? 255 : R; out[i + 1] = G < 0 ? 0 : G > 255 ? 255 : G; out[i + 2] = B < 0 ? 0 : B > 255 ? 255 : B;
   }
   return sharp(out, { raw: { width: info.width, height: info.height, channels: 3 } })
     .sharpen({ sigma: noisy ? 1.2 : 0.9, m1: 0, m2: noisy ? 1.4 : 2, x1: noisy ? 4 : 2 })
@@ -98,6 +99,7 @@ async function replicate(model: string, input: (fileUrl: string) => Record<strin
   const m = await r(`${api}/models/${model}`);
   const version = m.latest_version?.id;
   if (!version) throw new Error(`Could not find the current version of ${model} on Replicate.`);
+  const accepted = m.latest_version?.openapi_schema?.components?.schemas?.Input?.properties as Record<string, unknown> | undefined;
   await ctx.progress(from, `${label}: uploading`);
   const form = new FormData();
   form.append("content", new Blob([new Uint8Array(src)], { type: "image/png" }), "frame.png");
@@ -105,7 +107,7 @@ async function replicate(model: string, input: (fileUrl: string) => Record<strin
   let pred = await r(`${api}/predictions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Prefer: "wait=60" },
-    body: JSON.stringify({ version, input: input(file.urls.get) }),
+    body: JSON.stringify({ version, input: Object.fromEntries(Object.entries(input(file.urls.get)).filter(([k]) => !accepted || k in accepted)) }),
   });
   const started = Date.now();
   while (["starting", "processing"].includes(pred.status)) {
@@ -124,6 +126,8 @@ async function replicate(model: string, input: (fileUrl: string) => Record<strin
 
 const deblur = (src: Buffer, token: string, ctx: Ctx, from: number, to: number) =>
   replicate("megvii-research/nafnet", (image) => ({ image, task_type: "Image Debluring (REDS)" }), src, token, ctx, "AI deblur", from, to);
+const kontext = (src: Buffer, prompt: string, token: string, ctx: Ctx, from: number, to: number) =>
+  replicate("black-forest-labs/flux-kontext-pro", (image) => ({ prompt, input_image: image, aspect_ratio: "match_input_image", output_format: "png", safety_tolerance: 2, prompt_upsampling: false }), src, token, ctx, "AI photographic render", from, to);
 const esrgan = (src: Buffer, scale: 2 | 4, token: string, ctx: Ctx, from: number, to: number) =>
   replicate("nightmareai/real-esrgan", (image) => ({ image, scale, face_enhance: false }), src, token, ctx, `AI upscale ${scale}×`, from, to);
 
@@ -158,6 +162,7 @@ export async function frameEnhance(job: Job, ctx: Ctx) {
   const f = await db.extractedFrame.findUnique({ where: { id: frameId } });
   if (!f) throw new PermanentError("The frame was deleted.");
   const scale = method === "esrgan-4x" ? 4 : ["esrgan-2x", "lanczos-2x", "ai-restore"].includes(method) ? 2 : 1;
+  let reference: Buffer | null = null; // what the result must still look like (the crop, for pro methods)
   if (f.width * scale * f.height * scale > MAX_PIXELS) throw new PermanentError("The result would be larger than 8192×8192. Try a 2× option instead.");
 
   await ctx.progress(5, "Reading the original frame");
@@ -176,6 +181,25 @@ export async function frameEnhance(job: Job, ctx: Ctx) {
     case "lanczos-2x":
       out = await lanczos(src, f.width);
       break;
+    case "pro-render":
+    case "pro-local": {
+      const c = await compose(src, f.width, f.height, ctx);
+      const cropped = await sharp(src).extract({ left: c.x, top: c.y, width: c.w, height: c.h }).toBuffer();
+      reference = cropped;
+      let img: Buffer;
+      if (method === "pro-render") {
+        const rendered = await kontext(await png(cropped), renderPrompt(c), token!, ctx, 15, 62);
+        const rw = (await sharp(rendered).metadata()).width ?? 0;
+        img = rw < 2200 ? await esrgan(rendered, 2, token!, ctx, 62, 85) : rendered;
+      } else {
+        await ctx.progress(40, "Balancing light and clarity");
+        img = await lightAndClarity(cropped);
+        if (c.w < 1800) img = await sharp(img).resize({ width: Math.min(c.w * 2, 3000), kernel: "lanczos3" }).toBuffer();
+      }
+      await ctx.progress(88, "Applying the cinematic grade");
+      out = await cinematicGrade(img, method === "pro-render" ? 0.8 : 1);
+      break;
+    }
     case "esrgan-2x":
     case "esrgan-4x":
       out = await sharp(await esrgan(await png(src), scale as 2 | 4, token!, ctx, 15, 80)).jpeg(JPEG).toBuffer();
@@ -197,9 +221,13 @@ export async function frameEnhance(job: Job, ctx: Ctx) {
   // Guards: same framing, same picture. Pure upscales must also keep colours.
   await ctx.progress(86, "Checking the result matches the original");
   const meta = await sharp(out).metadata();
-  if (Math.abs(f.width / f.height - (meta.width ?? 1) / (meta.height ?? 1)) > 0.01) throw new PermanentError("The enhanced image changed the framing, so it was discarded.");
-  const corr = await structure(src, out);
-  if (corr < 0.85) throw new PermanentError(`The enhanced image no longer matched the original closely enough (similarity ${(corr * 100).toFixed(0)}%), so it was discarded.`);
+  const ref = reference ?? src;
+  const refMeta = await sharp(ref).metadata();
+  const tol = reference ? 0.04 : 0.01; // generative models round sizes to multiples of 16/32
+  if (Math.abs((refMeta.width ?? 1) / (refMeta.height ?? 1) - (meta.width ?? 1) / (meta.height ?? 1)) > tol) throw new PermanentError("The enhanced image changed the framing, so it was discarded.");
+  const corr = await structure(ref, out);
+  const minCorr = method === "pro-render" ? 0.5 : 0.85;
+  if (corr < minCorr) throw new PermanentError(`The enhanced image no longer matched the original closely enough (similarity ${(corr * 100).toFixed(0)}%), so it was discarded.`);
   if (["lanczos-2x", "esrgan-2x", "esrgan-4x"].includes(method)) {
     const drift = await colourDrift(src, out);
     if (drift > 12) throw new PermanentError(`The upscale shifted colours too much (average difference ${drift.toFixed(1)} of 255), so it was discarded.`);
@@ -227,7 +255,7 @@ export async function frameEnhance(job: Job, ctx: Ctx) {
 export async function queueAutoFix(projectId: string, settings: StudioSettings, createdById: string | null) {
   if (settings.autoFix === "off") return 0;
   let method: EnhanceMethod = settings.autoFix;
-  if (ENHANCE_METHODS[method].needs && !(await getSecret("REPLICATE_API_TOKEN"))) method = "autofix";
+  if (ENHANCE_METHODS[method].needs && !(await getSecret("REPLICATE_API_TOKEN"))) method = method === "pro-render" ? "pro-local" : "autofix";
   const frames = await db.extractedFrame.findMany({ where: { projectId, picked: true, enhancedKey: null }, select: { id: true } });
   for (const f of frames) {
     const j = await enqueue("frame.enhance", { projectId, frameId: f.id, method }, createdById, 2);

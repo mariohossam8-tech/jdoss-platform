@@ -220,7 +220,7 @@ export function Review({ project: p, frames, categories, designs, saved, hasClau
                 <div className="relative overflow-hidden bg-sand" style={{ aspectRatio: `${f.w} / ${f.h}`, backgroundImage: f.blur ? `url(${f.blur})` : undefined, backgroundSize: "cover" }}>
                   <img src={f.enhSm ?? f.sm} alt={f.caption ?? ""} loading="lazy" className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.03]" />
                   <span className="absolute bottom-1.5 left-1.5 bg-ink/70 px-1.5 py-0.5 text-[10px] tabular-nums text-ivory">{fmtTime(f.t)}</span>
-                  {f.enhFull && <span className="absolute bottom-1.5 right-1.5 flex items-center gap-1 bg-gold px-1.5 py-0.5 text-[10px] text-ink"><Sparkles className="h-3 w-3" />{f.method?.includes("2x") || f.method === "ai-restore" ? `Fixed · ${f.ew}px` : f.method?.includes("4x") ? `${f.ew}px` : "Fixed"}</span>}
+                  {f.enhFull && <span className="absolute bottom-1.5 right-1.5 flex items-center gap-1 bg-gold px-1.5 py-0.5 text-[10px] text-ink"><Sparkles className="h-3 w-3" />{f.method?.startsWith("pro") ? "Pro" : f.method?.includes("2x") || f.method === "ai-restore" ? `Fixed · ${f.ew}px` : f.method?.includes("4x") ? `${f.ew}px` : "Fixed"}</span>}
                   {enhancing.has(f.id) && <span className="absolute inset-0 grid place-items-center bg-ink/40 text-xs text-ivory"><span className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Enhancing {enhancing.get(f.id)!.progress}%</span></span>}
                 </div>
                 <div className="px-2.5 pb-2.5 pt-2">
@@ -470,7 +470,13 @@ function Lightbox({ frames, id, onClose, onMove, video, hasReplicate, pending, e
           </div>
           <div className="relative flex min-h-0 flex-1 items-center justify-center p-3 md:p-6">
             {mode === "photo" && <img src={f.enhLg ?? f.lg} alt={f.caption ?? `Frame at ${fmtTime(f.t)}`} className="max-h-full max-w-full object-contain" />}
-            {mode === "compare" && f.enhLg && <div className="w-full max-w-[min(100%,calc((100dvh-10rem)*1.78))]"><BeforeAfter before={f.lg} after={f.enhLg} beforeLabel="As recorded" afterLabel={ENHANCE_METHODS[f.method as EnhanceMethod]?.label ?? "Enhanced"} alt={f.caption ?? "Frame"} /></div>}
+            {mode === "compare" && f.enhLg && f.ew && f.eh && Math.abs(f.ew / f.eh - f.w / f.h) > 0.02 && (
+              <div className="grid h-full w-full items-center gap-3 md:grid-cols-2">
+                <figure className="flex h-full min-h-0 flex-col justify-center"><img src={f.lg} alt="" className="max-h-[calc(100dvh-10rem)] w-full object-contain" /><figcaption className="mt-1 text-xs text-ivory/60">Video frame, as recorded</figcaption></figure>
+                <figure className="flex h-full min-h-0 flex-col justify-center"><img src={f.enhLg} alt={f.caption ?? ""} className="max-h-[calc(100dvh-10rem)] w-full object-contain" /><figcaption className="mt-1 text-xs text-ivory/60">{ENHANCE_METHODS[f.method as EnhanceMethod]?.label}</figcaption></figure>
+              </div>
+            )}
+            {mode === "compare" && f.enhLg && !(f.ew && f.eh && Math.abs(f.ew / f.eh - f.w / f.h) > 0.02) && <div className="w-full max-w-[min(100%,calc((100dvh-10rem)*1.78))]"><BeforeAfter before={f.lg} after={f.enhLg} beforeLabel="As recorded" afterLabel={ENHANCE_METHODS[f.method as EnhanceMethod]?.label ?? "Enhanced"} alt={f.caption ?? "Frame"} /></div>}
             {mode === "video" && (
               <div className="grid w-full gap-3 md:grid-cols-2">
                 <figure><video ref={vid} src={video} controls muted playsInline preload="metadata" onLoadedMetadata={(e) => (e.currentTarget.currentTime = f.t)} className="w-full bg-black" /><figcaption className="mt-1 text-xs text-ivory/60">Source video at {fmtTime(f.t)}. Scrub to see the moments around it.</figcaption></figure>
