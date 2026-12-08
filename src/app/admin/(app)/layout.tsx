@@ -15,6 +15,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     { href: "/admin/designs?library=CORPORATE", label: "Corporate library", icon: "Building2" as const, match: "library=CORPORATE" },
     ...(can(user.role, "category.manage") ? [{ href: "/admin/categories", label: "Categories", icon: "FolderTree" as const }] : []),
     { href: "/admin/collections", label: "Collections", icon: "Library" as const },
+    ...(can(user.role, "ai.run") ? [{ href: "/admin/studio", label: "Video to photo", icon: "Film" as const }] : []),
     ...(can(user.role, "ai.run") ? [{ href: "/admin/jobs", label: "AI & processing", icon: "Activity" as const }] : []),
     ...(can(user.role, "inquiries.view") ? [{ href: "/admin/inquiries", label: "Inquiries", icon: "Inbox" as const }] : []),
     ...(can(user.role, "team.manage") ? [{ href: "/admin/team", label: "Team & roles", icon: "Users" as const }] : []),

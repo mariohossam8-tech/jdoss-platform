@@ -8,11 +8,18 @@ import type { Job } from "@prisma/client";
 import { db } from "../src/lib/db";
 import { videoPoster } from "./video-poster";
 import { autotag } from "./autotag";
+import { videoExtract } from "./video-extract";
+import { videoCurate } from "./video-curate";
+import { frameEnhance } from "./frame-enhance";
 
 import { PermanentError, type Ctx } from "./types";
 type Handler = (job: Job, ctx: Ctx) => Promise<unknown>;
 
-const HANDLERS: Record<string, Handler> = { "video.poster": videoPoster, "ai.autotag": autotag };
+const HANDLERS: Record<string, Handler> = { "video.poster": videoPoster, "ai.autotag": autotag,
+  "video.extract": videoExtract,
+  "video.curate": videoCurate,
+  "frame.enhance": frameEnhance,
+};
 const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY || 2);
 const STALE_MIN = 30;
 let stopping = false;

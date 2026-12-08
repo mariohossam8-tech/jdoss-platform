@@ -65,6 +65,7 @@ model User {
   media        Media[]
   activities   Activity[]
   jobs         Job[]
+  videoProjects VideoProject[]
 }
 
 model Session {
@@ -240,4 +241,80 @@ model Inquiry {
   message   String
   handled   Boolean  @default(false)
   createdAt DateTime @default(now())
+}
+
+enum VideoProjectStatus {
+  QUEUED
+  ANALYZING
+  CURATING
+  READY
+  FAILED
+}
+
+/// One uploaded event video processed by the Video-to-Photography studio.
+model VideoProject {
+  id          String             @id @default(cuid())
+  title       String
+  library     Library            @default(WEDDING)
+  status      VideoProjectStatus @default(QUEUED)
+  videoKey    String
+  posterKey   String?
+  originalName String?
+  sizeBytes   BigInt             @default(0)
+  width       Int?
+  height      Int?
+  fps         Float?
+  durationSec Float?
+  /// { targetCount, sampleFps, minGapSec, focus: string[], aiCurate }
+  settings    Json
+  /// { sampled, shots, candidates, rejectedBlur, rejectedDuplicate, rejectedExposure, aiModel? }
+  stats       Json?
+  jobId       String?
+  error       String?
+  createdById String?
+  createdBy   User?              @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  frames      ExtractedFrame[]
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@index([createdAt])
+}
+
+/// A full-resolution still pulled from the source video. Pixels are never generated, only decoded (and optionally upscaled).
+model ExtractedFrame {
+  id          String       @id @default(cuid())
+  projectId   String
+  project     VideoProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  timeSec     Float
+  shotIndex   Int
+  key         String
+  variants    Json
+  width       Int
+  height      Int
+  blurData    String?
+  palette     String[]
+  sharpness   Float
+  exposure    Float
+  techScore   Float
+  aiScore     Float?
+  score       Float
+  area        String?
+  shotType    String?
+  caption     String?
+  tags        String[]
+  aiNote      String?
+  picked      Boolean      @default(false)
+  starred     Boolean      @default(false)
+  rejected    Boolean      @default(false)
+  enhancedKey String?
+  enhancedVariants Json?
+  enhancedWidth Int?
+  enhancedHeight Int?
+  enhanceMethod String?
+  enhanceJobId String?
+  savedDesignId String?
+  createdAt   DateTime     @default(now())
+
+  @@index([projectId, score])
+  @@index([projectId, timeSec])
 }

@@ -2,11 +2,11 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { LayoutDashboard, Heart, Building2, FolderTree, Library, Users, KeyRound, Activity, Inbox, ExternalLink, LogOut, Menu, X, Search } from "lucide-react";
+import { LayoutDashboard, Heart, Building2, FolderTree, Library, Users, KeyRound, Activity, Inbox, Film, ExternalLink, LogOut, Menu, X, Search } from "lucide-react";
 import { Monogram } from "./brand";
 
 type Item = { href: string; label: string; icon: keyof typeof ICONS; match?: string };
-const ICONS = { LayoutDashboard, Heart, Building2, FolderTree, Library, Users, KeyRound, Activity, Inbox, Search };
+const ICONS = { LayoutDashboard, Heart, Building2, FolderTree, Library, Users, KeyRound, Activity, Inbox, Search, Film };
 
 export function AdminNav({ items, user, logout }: { items: Item[]; user: { name: string; role: string }; logout: () => Promise<void> }) {
   const path = usePathname();

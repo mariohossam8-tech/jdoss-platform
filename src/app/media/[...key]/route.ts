@@ -18,6 +18,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ key: string[] }
     "Accept-Ranges": "bytes",
     "Cache-Control": "public, max-age=31536000, immutable",
   };
+  const dl = new URL(req.url).searchParams.get("download");
+  if (dl) headers["Content-Disposition"] = `attachment; filename="${dl.replace(/[^\w.\- ]+/g, "_").slice(0, 120)}"`;
   const range = req.headers.get("range");
   if (range) {
     const m = /bytes=(\d*)-(\d*)/.exec(range);

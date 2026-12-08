@@ -11,6 +11,9 @@ import { db } from "@/lib/db";
 import { IMAGE_TYPES, VIDEO_TYPES, saveImage, saveVideoFile } from "@/lib/media";
 import { logActivity } from "@/lib/activity";
 import type { MediaRole } from "@prisma/client";
+import { storage } from "@/lib/storage";
+import { enqueue } from "@/lib/jobs";
+import { parseSettings } from "@/lib/video-studio";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -25,7 +28,8 @@ const MAX_VIDEO = 8 * 1024 * 1024 * 1024; // 8 GB
 export async function POST(req: Request) {
   let tmp = "";
   try {
-    const user = await assertUser("design.edit");
+    const studio = req.headers.get("x-studio") === "1";
+    const user = await assertUser(studio ? "ai.run" : "design.edit");
     const mime = (req.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
     const name = decodeURIComponent(req.headers.get("x-filename") || "upload");
     const designId = req.headers.get("x-design-id") || null;
@@ -34,6 +38,7 @@ export async function POST(req: Request) {
     const isImage = IMAGE_TYPES.includes(mime);
     const isVideo = VIDEO_TYPES.includes(mime);
     if (!isImage && !isVideo) return Response.json({ error: `“${name}” is not a supported image or video type.` }, { status: 415 });
+    if (studio && !isVideo) return Response.json({ error: `“${name}” is not a supported video type. Use MP4, MOV, WebM or MKV.` }, { status: 415 });
     if (designId && !(await db.design.findUnique({ where: { id: designId }, select: { id: true } })))
       return Response.json({ error: "That design no longer exists." }, { status: 404 });
     if (!req.body) return Response.json({ error: "Empty upload." }, { status: 400 });
@@ -47,6 +52,23 @@ export async function POST(req: Request) {
       if (size > limit) src.destroy(new Error("too-large"));
     });
     await pipeline(src, fs.createWriteStream(tmp));
+
+    if (studio) {
+      let opts: Record<string, unknown> = {};
+      try { opts = JSON.parse(decodeURIComponent(req.headers.get("x-studio-settings") || "{}")); } catch {}
+      const library = opts.library === "CORPORATE" ? "CORPORATE" : "WEDDING";
+      const title = String(opts.title || name.replace(/\.[^.]+$/, "")).slice(0, 120);
+      const project = await db.videoProject.create({
+        data: { title, library, videoKey: "pending", originalName: name, sizeBytes: BigInt(size), settings: parseSettings(opts), createdById: user.id },
+      });
+      const ext = (path.extname(name).toLowerCase().replace(/[^.a-z0-9]/g, "") || ".mp4");
+      const key = `media/studio/${project.id}/source${ext}`;
+      await storage.put(key, fs.createReadStream(tmp), mime, size);
+      const job = await enqueue("video.extract", { projectId: project.id }, user.id, 2);
+      await db.videoProject.update({ where: { id: project.id }, data: { videoKey: key, jobId: job.id } });
+      await logActivity(user.id, "studio", "video", project.id, `started a video-to-photo extraction “${title}”`);
+      return Response.json({ project: { id: project.id } });
+    }
 
     const media = isImage
       ? await saveImage(await fsp.readFile(tmp), { designId, originalName: name, mime, userId: user.id, role })

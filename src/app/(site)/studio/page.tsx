@@ -33,7 +33,9 @@ export default function Studio() {
             <li key={t} className="flex flex-col bg-ivory p-8 md:p-12">
               <div className="flex items-center justify-between">
                 <Icon className="h-7 w-7 text-oxblood" strokeWidth={1.1} aria-hidden />
-                <span className="eyebrow border border-line px-2.5 py-1 text-[10px] text-taupe">In development · phase {phase}</span>
+                {phase <= 2
+                  ? <Link href="/admin/studio" className="eyebrow border border-oxblood px-2.5 py-1 text-[10px] text-oxblood hover:bg-oxblood hover:text-ivory">Live for the team · open</Link>
+                  : <span className="eyebrow border border-line px-2.5 py-1 text-[10px] text-taupe">In development · phase {phase}</span>}
               </div>
               <h2 className="display mt-8 text-4xl md:text-5xl">{t}</h2>
               <p className="mt-4 text-[15px] leading-relaxed text-taupe">{d}</p>
