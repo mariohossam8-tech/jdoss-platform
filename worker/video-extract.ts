@@ -142,7 +142,7 @@ type Sample = {
   hash: readonly [number, number];
 };
 
-async function analyse(file: string, p: Probe, sampleFps: number, from: number, to: number, ctx: Ctx): Promise<Sample[]> {
+async function analyse(file: string, p: Probe, sampleFps: number, from: number, to: number, ctx: Ctx): Promise<{ samples: Sample[]; overlays: Box[] }> {
   const W = p.width >= p.height ? 640 : 360;
   const H = Math.round((W * p.height) / p.width / 2) * 2;
   const frameBytes = W * H;
@@ -165,12 +165,19 @@ async function analyse(file: string, p: Probe, sampleFps: number, from: number, 
   let pending: Buffer = Buffer.alloc(0);
   let lastReport = 0;
   const expected = Math.max(1, Math.floor(span * sampleFps));
+  // Per-pixel statistics for finding static overlays (logos, watermarks, usernames)
+  const sum = new Float32Array(frameBytes), sumSq = new Float32Array(frameBytes), edge = new Float32Array(frameBytes);
 
   const handle = async (frame: Buffer) => {
     const idx = samples.length;
     const t = from + idx / sampleFps;
     const g = new Uint8Array(frame.buffer, frame.byteOffset, frameBytes);
     const { mean, dark, bright } = exposureStats(g, hist);
+    for (let i = 0; i < frameBytes - W - 1; i++) {
+      const v = g[i];
+      sum[i] += v; sumSq[i] += v * v;
+      edge[i] += Math.abs(v - g[i + 1]) + Math.abs(v - g[i + W]);
+    }
     // 80×45 thumbnail for motion (mean absolute difference between consecutive samples)
     const tw = 80, th = Math.max(2, Math.round((80 * H) / W));
     const thumb = new Uint8Array(tw * th);
@@ -204,7 +211,63 @@ async function analyse(file: string, p: Probe, sampleFps: number, from: number, 
   const code: number = await new Promise((r) => (ff.exitCode !== null ? r(ff.exitCode) : ff.on("close", r)));
   if (code !== 0 && !samples.length) throw new Error(`ffmpeg could not decode the video: ${stderr.trim().split("\n").pop()}`);
   if (!samples.length) throw new PermanentError("No frames could be read from this video.");
-  return samples;
+  return { samples, overlays: findOverlays(sum, sumSq, edge, samples, W, H) };
+}
+
+export type Box = { x: number; y: number; w: number; h: number }; // fractions of the (cropped) frame
+
+/**
+ * A logo or watermark burned into a video stays still while the picture moves underneath it:
+ * pixels with near-zero change over time and consistently strong edges. Only small regions in the
+ * outer part of the frame are treated as overlays, and only when the footage itself moves enough.
+ */
+function findOverlays(sum: Float32Array, sumSq: Float32Array, edge: Float32Array, samples: Sample[], W: number, H: number): Box[] {
+  const n = samples.length;
+  if (n < 12) return [];
+  const motions = samples.map((s) => s.motion).sort((a, b) => a - b);
+  if (motions[Math.floor(motions.length / 2)] < 2.5) return []; // static footage: can't tell overlay from decor
+  const B = 4, bw = Math.floor(W / B), bh = Math.floor(H / B);
+  const flag = new Uint8Array(bw * bh);
+  for (let by = 0; by < bh; by++)
+    for (let bx = 0; bx < bw; bx++) {
+      let hits = 0;
+      for (let y = by * B; y < by * B + B; y++)
+        for (let x = bx * B; x < bx * B + B; x++) {
+          const i = y * W + x;
+          const m = sum[i] / n, sd = Math.sqrt(Math.max(0, sumSq[i] / n - m * m)), e = edge[i] / n;
+          if (sd < 9 && e > 14) hits++;
+        }
+      if (hits >= 3) flag[by * bw + bx] = 1;
+    }
+  // dilate once so letters join into one region
+  const dil = new Uint8Array(flag.length);
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+    if (!flag[y * bw + x]) continue;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const yy = y + dy, xx = x + dx;
+      if (yy >= 0 && yy < bh && xx >= 0 && xx < bw) dil[yy * bw + xx] = 1;
+    }
+  }
+  const seen = new Uint8Array(dil.length);
+  const boxes: (Box & { area: number })[] = [];
+  for (let start = 0; start < dil.length; start++) {
+    if (!dil[start] || seen[start]) continue;
+    let x0 = bw, y0 = bh, x1 = 0, y1 = 0, area = 0;
+    const stack = [start]; seen[start] = 1;
+    while (stack.length) {
+      const c = stack.pop()!, cx = c % bw, cy = (c / bw) | 0;
+      area++; x0 = Math.min(x0, cx); x1 = Math.max(x1, cx); y0 = Math.min(y0, cy); y1 = Math.max(y1, cy);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = cx + dx, ny = cy + dy, ni = ny * bw + nx;
+        if (nx >= 0 && nx < bw && ny >= 0 && ny < bh && dil[ni] && !seen[ni]) { seen[ni] = 1; stack.push(ni); }
+      }
+    }
+    const box = { x: x0 / bw, y: y0 / bh, w: (x1 - x0 + 1) / bw, h: (y1 - y0 + 1) / bh, area: area / (bw * bh) };
+    const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+    const nearEdge = cx < 0.3 || cx > 0.7 || cy < 0.25 || cy > 0.75;
+    if (box.area >= 0.0015 && box.area <= 0.08 && box.w < 0.6 && box.h < 0.35 && nearEdge) boxes.push(box);
+  }
+  return boxes.sort((a, b) => b.area - a.area).slice(0, 4).map(({ x, y, w, h }) => ({ x, y, w, h }));
 }
 
 /* ------------------------------------------------------------------ */
@@ -387,7 +450,8 @@ export async function videoExtract(job: Job, ctx: Ctx) {
 
       const sampleFps = THOROUGHNESS[settings.thoroughness].sampleFps;
       const stats: StudioStats = p.crop ? { cropped: `${raw.width}×${raw.height} → ${p.width}×${p.height}` } : {};
-      const samples = await analyse(file, p, sampleFps, from, to, ctx);
+      const { samples, overlays } = await analyse(file, p, sampleFps, from, to, ctx);
+      if (overlays.length) stats.overlays = overlays;
       stats.sampled = samples.length;
 
       // Keep more candidates than requested so curation has real choices.

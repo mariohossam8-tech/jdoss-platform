@@ -57,14 +57,14 @@ export function SettingsFields({ value, onChange, hasClaude, compact = false }: 
       <div>
         <label htmlFor="autofix" className="label">Fix the chosen photos automatically</label>
         <select id="autofix" value={value.autoFix} onChange={(e) => set("autoFix", e.target.value as StudioSettings["autoFix"])} className="field">
-          <option value="pro-render">Pro render: reframe, remove logos, cinematic photo (AI, Replicate)</option>
-          <option value="pro-local">Cinematic crop &amp; grade (included)</option>
+          <option value="pro-local">Studio finish: remove logos, reframe, fix, upscale, cinematic grade (free)</option>
+          <option value="pro-render">Pro render with generative AI (paid, Replicate)</option>
           <option value="autofix">Fix light &amp; clarity only (included)</option>
           <option value="ai-deblur">AI deblur + light fix (Replicate)</option>
           <option value="ai-restore">AI full restore: deblur, upscale 2×, light (Replicate)</option>
           <option value="off">Off: keep frames exactly as recorded</option>
         </select>
-        <p className="mt-1.5 text-xs text-taupe">Originals are always kept; you can compare before and after for every photo. AI options use the included cinematic crop & grade until a Replicate token is added.</p>
+        <p className="mt-1.5 text-xs text-taupe">Originals are always kept; you can compare before and after for every photo. Paid AI options use the free Studio finish until a Replicate token is added.</p>
       </div>
       <label className="flex items-start gap-3 text-sm">
         <input type="checkbox" checked={value.aiCurate && hasClaude} disabled={!hasClaude} onChange={(e) => set("aiCurate", e.target.checked)} className="mt-1 h-4 w-4 accent-burgundy" />

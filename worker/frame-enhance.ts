@@ -84,6 +84,33 @@ async function denoise(src: Buffer, strength: number) {
   });
 }
 
+/** Removes static logos / watermarks found in the video, filling each area from its surroundings (ffmpeg delogo). */
+async function removeOverlays(src: Buffer, boxes: { x: number; y: number; w: number; h: number }[]) {
+  if (!boxes.length) return src;
+  const meta = await sharp(src).metadata();
+  const W = meta.width ?? 0, H = meta.height ?? 0;
+  const filters = boxes.map((b) => {
+    const pad = 0.012;
+    let x = Math.floor((b.x - pad) * W), y = Math.floor((b.y - pad) * H);
+    let w = Math.ceil((b.w + 2 * pad) * W), h = Math.ceil((b.h + 2 * pad) * H);
+    x = Math.max(1, x); y = Math.max(1, y);
+    w = Math.min(w, W - x - 2); h = Math.min(h, H - y - 2);
+    return w > 4 && h > 4 ? `delogo=x=${x}:y=${y}:w=${w}:h=${h}` : null;
+  }).filter(Boolean);
+  if (!filters.length) return src;
+  const { spawn } = await import("child_process");
+  const png = await sharp(src).png({ compressionLevel: 1 }).toBuffer();
+  return new Promise<Buffer>((resolve) => {
+    const ff = spawn("ffmpeg", ["-v", "error", "-f", "image2pipe", "-c:v", "png", "-i", "pipe:0", "-vf", filters.join(","), "-f", "image2pipe", "-c:v", "png", "pipe:1"]);
+    const chunks: Buffer[] = [];
+    ff.stdout.on("data", (c: Buffer) => chunks.push(c));
+    ff.on("close", (code) => resolve(code === 0 && chunks.length ? Buffer.concat(chunks) : src));
+    ff.on("error", () => resolve(src));
+    ff.stdin.on("error", () => {});
+    ff.stdin.end(png);
+  });
+}
+
 /* ------------------------------ Replicate ------------------------------ */
 
 async function replicate(model: string, input: (fileUrl: string) => Record<string, unknown>, src: Buffer, token: string, ctx: Ctx, label: string, from: number, to: number) {
@@ -183,8 +210,12 @@ export async function frameEnhance(job: Job, ctx: Ctx) {
       break;
     case "pro-render":
     case "pro-local": {
-      const c = await compose(src, f.width, f.height, ctx);
-      const cropped = await sharp(src).extract({ left: c.x, top: c.y, width: c.w, height: c.h }).toBuffer();
+      const project = await db.videoProject.findUnique({ where: { id: f.projectId }, select: { stats: true } });
+      const boxes = ((project?.stats ?? {}) as { overlays?: { x: number; y: number; w: number; h: number }[] }).overlays ?? [];
+      if (boxes.length) await ctx.progress(6, `Removing ${boxes.length} logo${boxes.length > 1 ? "s" : ""} / watermark${boxes.length > 1 ? "s" : ""}`);
+      const clean = await removeOverlays(src, boxes);
+      const c = await compose(clean, f.width, f.height, ctx);
+      const cropped = await sharp(clean).extract({ left: c.x, top: c.y, width: c.w, height: c.h }).toBuffer();
       reference = cropped;
       let img: Buffer;
       if (method === "pro-render") {

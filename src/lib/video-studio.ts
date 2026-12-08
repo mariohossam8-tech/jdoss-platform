@@ -66,7 +66,7 @@ export const DEFAULT_SETTINGS: StudioSettings = {
   focus: [],
   aiCurate: true,
   preferDecor: true,
-  autoFix: "pro-render",
+  autoFix: "pro-local",
   from: null,
   to: null,
 };
@@ -86,7 +86,7 @@ export function parseSettings(raw: unknown): StudioSettings {
     focus: Array.isArray(r.focus) ? (r.focus.filter((f) => AREA_KEYS.includes(f as AreaKey)) as AreaKey[]) : [],
     aiCurate: r.aiCurate === undefined ? true : !!r.aiCurate && r.aiCurate !== "false",
     preferDecor: r.preferDecor === undefined ? true : !!r.preferDecor && r.preferDecor !== "false",
-    autoFix: (["off", "pro-render", "pro-local", "autofix", "ai-deblur", "ai-restore"] as const).includes(r.autoFix as never) ? (r.autoFix as StudioSettings["autoFix"]) : "pro-render",
+    autoFix: (["off", "pro-render", "pro-local", "autofix", "ai-deblur", "ai-restore"] as const).includes(r.autoFix as never) ? (r.autoFix as StudioSettings["autoFix"]) : "pro-local",
     from,
     to: to !== null && from !== null && to <= from ? null : to,
   };
@@ -106,6 +106,8 @@ export type StudioStats = {
   cropped?: string;
   lowQuality?: boolean;
   autoFixed?: number;
+  /** Static logos / watermarks found in the footage, as fractions of the frame. */
+  overlays?: { x: number; y: number; w: number; h: number }[];
 };
 
 export const STATUS_TEXT: Record<string, string> = {
@@ -117,8 +119,8 @@ export const STATUS_TEXT: Record<string, string> = {
 };
 
 export const ENHANCE_METHODS = {
-  "pro-render": { label: "Pro render (AI)", hint: "Reframes the shot, removes Instagram logos, captions and overlays, and re-renders it as a professional photograph with a cinematic grade. The decor is kept as it is.", needs: "REPLICATE_API_TOKEN" },
-  "pro-local": { label: "Cinematic crop & grade", hint: "Reframes the shot, fixes light and applies a cinematic grade. Cannot remove logos; use Pro render for that.", needs: null },
+  "pro-render": { label: "Pro render (paid AI)", hint: "Reframes the shot, removes Instagram logos, captions and overlays, and re-renders it as a professional photograph with a cinematic grade. The decor is kept as it is.", needs: "REPLICATE_API_TOKEN" },
+  "pro-local": { label: "Studio finish (free)", hint: "Removes fixed logos and watermarks, reframes, fixes light, reduces noise, upscales and applies a cinematic grade. Runs on your own server at no cost.", needs: null },
   autofix: { label: "Fix light & clarity", hint: "Brightens dark frames, balances contrast, reduces video noise and sharpens. Colours keep their hue; nothing is added or removed.", needs: null },
   "ai-deblur": { label: "AI deblur + light fix", hint: "NAFNet, a model trained on video footage, removes motion blur and camera shake, then light and contrast are balanced.", needs: "REPLICATE_API_TOKEN" },
   "ai-restore": { label: "AI full restore", hint: "AI deblur, then AI upscale 2× (Real-ESRGAN), then light and contrast. Best for print. Slowest.", needs: "REPLICATE_API_TOKEN" },
