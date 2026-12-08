@@ -387,27 +387,35 @@ async function grabSharpest(file: string, p: Probe, t: number, windowFrames: num
   ], { stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   ff.stderr.on("data", (d) => (stderr = (stderr + d).slice(-2000)));
-  const frames: { buf: Buffer; t: number }[] = [];
-  let pending: Buffer[] = [], len = 0;
+  // Fill one preallocated frame at a time and keep only the sharpest so far (bounded memory, even for 4K).
+  let cur: Buffer = Buffer.allocUnsafe(bytes), fill = 0, count = 0;
+  let best: Buffer | null = null, bestT = start, bestScore = -1;
+  const score = async (buf: Buffer) => {
+    const { data, info } = await sharp(buf, { raw: { width: W, height: H, channels: 3 } })
+      .resize({ width: Math.min(W, 960) }).greyscale().raw().toBuffer({ resolveWithObject: true });
+    return laplacianVariance(data, info.width, info.height);
+  };
   for await (const chunk of ff.stdout) {
-    pending.push(chunk as Buffer); len += (chunk as Buffer).length;
-    while (len >= bytes) {
-      const all = Buffer.concat(pending);
-      frames.push({ buf: all.subarray(0, bytes), t: start + frames.length / p.fps });
-      const rest = all.subarray(bytes);
-      pending = rest.length ? [rest] : []; len = rest.length;
+    let c = chunk as Buffer, off = 0;
+    while (off < c.length) {
+      const n = Math.min(bytes - fill, c.length - off);
+      c.copy(cur, fill, off, off + n);
+      fill += n; off += n;
+      if (fill === bytes) {
+        const sc = await score(cur);
+        if (sc > bestScore) {
+          const prev = best;
+          best = cur; bestScore = sc; bestT = start + count / p.fps;
+          cur = prev ?? Buffer.allocUnsafe(bytes);
+        }
+        count++; fill = 0;
+      }
     }
+    c = Buffer.alloc(0);
   }
   await new Promise((r) => (ff.exitCode !== null ? r(null) : ff.on("close", r)));
-  if (!frames.length) throw new Error(`Could not decode a frame at ${t.toFixed(2)}s: ${stderr.trim().split("\n").pop() ?? ""}`);
-  let best = frames[0], bestScore = -1;
-  for (const f of frames) {
-    const { data, info } = await sharp(f.buf, { raw: { width: W, height: H, channels: 3 } })
-      .resize({ width: Math.min(W, 960) }).greyscale().raw().toBuffer({ resolveWithObject: true });
-    const s = laplacianVariance(data, info.width, info.height);
-    if (s > bestScore) { bestScore = s; best = f; }
-  }
-  return { raw: best.buf, t: best.t, sharpness: bestScore };
+  if (!best) throw new Error(`Could not decode a frame at ${t.toFixed(2)}s: ${stderr.trim().split("\n").pop() ?? ""}`);
+  return { raw: best, t: bestT, sharpness: bestScore };
 }
 
 /* ------------------------------------------------------------------ */

@@ -225,7 +225,7 @@ export async function frameEnhance(job: Job, ctx: Ctx) {
       } else {
         await ctx.progress(40, "Balancing light and clarity");
         img = await lightAndClarity(cropped);
-        if (c.w < 1800) img = await sharp(img).resize({ width: Math.min(c.w * 2, 3000), kernel: "lanczos3" }).toBuffer();
+        if (c.w < 1600) img = await sharp(img).resize({ width: Math.min(c.w * 2, 2400), kernel: "lanczos3" }).toBuffer();
       }
       await ctx.progress(88, "Applying the cinematic grade");
       out = await cinematicGrade(img, method === "pro-render" ? 0.8 : 1);

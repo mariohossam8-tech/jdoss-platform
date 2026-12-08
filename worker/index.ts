@@ -12,7 +12,12 @@ import { videoExtract } from "./video-extract";
 import { videoCurate } from "./video-curate";
 import { frameEnhance } from "./frame-enhance";
 
+import sharp from "sharp";
 import { PermanentError, type Ctx } from "./types";
+
+// The worker shares a small container with the website: keep image memory bounded.
+sharp.cache(false);
+sharp.concurrency(1);
 type Handler = (job: Job, ctx: Ctx) => Promise<unknown>;
 
 const HANDLERS: Record<string, Handler> = { "video.poster": videoPoster, "ai.autotag": autotag,
@@ -20,8 +25,10 @@ const HANDLERS: Record<string, Handler> = { "video.poster": videoPoster, "ai.aut
   "video.curate": videoCurate,
   "frame.enhance": frameEnhance,
 };
-const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY || 2);
-const STALE_MIN = 30;
+const SINGLE = !process.env.ROLE || process.env.ROLE === "all"; // only worker for this database
+const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY || (SINGLE ? 1 : 2));
+/** Running jobs report progress at least every few seconds; silence this long means the worker died. */
+const STALE_MIN = 4;
 let stopping = false;
 
 async function claim(): Promise<Job | null> {
@@ -55,12 +62,26 @@ async function run(job: Job) {
   }
 }
 
-async function recoverStale() {
-  const n = await db.job.updateMany({
-    where: { status: "RUNNING", lockedAt: { lt: new Date(Date.now() - STALE_MIN * 60_000) } },
-    data: { status: "QUEUED", lockedAt: null, message: "Requeued after the worker stopped unexpectedly" },
+async function recoverStale(all = false) {
+  const stale = await db.job.findMany({
+    where: { status: "RUNNING", ...(all ? {} : { updatedAt: { lt: new Date(Date.now() - STALE_MIN * 60_000) } }) },
   });
-  if (n.count) console.log(`Requeued ${n.count} stale jobs`);
+  for (const j of stale) {
+    const out = j.attempts >= j.maxAttempts;
+    const msg = "The worker stopped while processing this, most likely because the server ran out of memory.";
+    await db.job.update({
+      where: { id: j.id },
+      data: out
+        ? { status: "FAILED", error: `${msg} Try fewer photos or the Fast analysis setting.`, finishedAt: new Date(), lockedAt: null }
+        : { status: "QUEUED", lockedAt: null, message: "Restarting after the worker stopped", runAt: new Date() },
+    });
+    const projectId = (j.payload as { projectId?: string }).projectId;
+    if (out && projectId && j.type === "video.extract")
+      await db.videoProject.updateMany({ where: { id: projectId }, data: { status: "FAILED", error: `${msg} Try again with fewer photos or the Fast setting.` } });
+    if (out && projectId && j.type === "video.curate")
+      await db.videoProject.updateMany({ where: { id: projectId }, data: { status: "READY" } });
+  }
+  if (stale.length) console.log(`Recovered ${stale.length} interrupted job(s)`);
 }
 
 async function loop(slot: number) {
@@ -78,8 +99,8 @@ async function loop(slot: number) {
 
 async function main() {
   console.log(`JDOSS worker on ${os.hostname()} · concurrency ${CONCURRENCY}`);
-  await recoverStale();
-  setInterval(() => recoverStale().catch(() => {}), 5 * 60_000).unref();
+  await recoverStale(SINGLE); // a lone worker that just started owns nothing that is still running
+  setInterval(() => recoverStale().catch(() => {}), 60_000).unref();
   await Promise.all(Array.from({ length: CONCURRENCY }, (_, i) => loop(i)));
   await db.$disconnect();
 }
