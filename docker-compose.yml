@@ -1,0 +1,39 @@
+# Single-server deployment: database, web app and worker.
+#   cp .env.example .env   (fill in APP_SECRET, APP_URL, POSTGRES_PASSWORD)
+#   docker compose up -d --build
+#   docker compose exec web npm run seed      # first run only: categories, team accounts, 2027 Ideas content
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jdoss
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: jdoss
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U jdoss"], interval: 5s, retries: 10 }
+
+  web:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://jdoss:${POSTGRES_PASSWORD}@db:5432/jdoss
+      ROLE: web
+    volumes: [media:/data/storage]
+    ports: ["3000:3000"]
+    depends_on: { db: { condition: service_healthy } }
+
+  worker:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://jdoss:${POSTGRES_PASSWORD}@db:5432/jdoss
+      ROLE: worker
+    volumes: [media:/data/storage]
+    depends_on: { db: { condition: service_healthy } }
+
+volumes:
+  pgdata:
+  media:

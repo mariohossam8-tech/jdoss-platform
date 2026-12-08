@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ivory: #f6f1e9;
+  --color-paper: #fbf8f3;
+  --color-sand: #e9e0d2;
+  --color-beige: #d8cbb6;
+  --color-stone: #8c8073;
+  --color-taupe: #6b6158;
+  --color-ink: #1d1a18;
+  --color-charcoal: #2a2623;
+  --color-burgundy: #4e1520;
+  --color-oxblood: #6e1d2a;
+  --color-wine: #8a2c3a;
+  --color-gold: #a8875a;
+  --color-line: #ddd3c4;
+  --color-success: #3f6b4b;
+  --color-danger: #a12a2a;
+
+  --font-display: var(--font-cormorant), "Cormorant Garamond", Georgia, serif;
+  --font-sans: var(--font-inter), "Inter", system-ui, sans-serif;
+
+  --ease-luxe: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-kenburns: kenburns 24s ease-out both;
+  --animate-rise: rise 1.1s var(--ease-luxe) both;
+  --animate-fade: fade 0.8s ease both;
+
+  @keyframes kenburns { from { transform: scale(1.12); } to { transform: scale(1); } }
+  @keyframes rise { from { opacity: 0; transform: translateY(28px); } to { opacity: 1; transform: none; } }
+  @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+}
+
+@layer base {
+  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+  body { @apply bg-ivory text-ink font-sans antialiased; font-feature-settings: "ss01", "cv11"; }
+  ::selection { background: var(--color-burgundy); color: var(--color-ivory); }
+  :focus-visible { outline: 2px solid var(--color-oxblood); outline-offset: 3px; }
+  button, [role="button"], a, label[for], select, summary { cursor: pointer; }
+  input, textarea, select { font: inherit; }
+}
+
+@utility eyebrow { @apply font-sans text-[11px] font-medium uppercase tracking-[0.28em]; }
+@utility display { @apply font-display font-light leading-[0.95] tracking-[-0.01em]; }
+@utility link-line {
+  background: linear-gradient(currentColor, currentColor) left bottom / 0 1px no-repeat;
+  transition: background-size 0.5s var(--ease-luxe);
+  &:hover, &:focus-visible, &[aria-current="page"] { background-size: 100% 1px; }
+}
+@utility btn { @apply inline-flex min-h-11 items-center justify-center gap-2 px-6 text-[12px] font-medium uppercase tracking-[0.2em] transition-colors duration-300 disabled:cursor-not-allowed disabled:opacity-50; }
+@utility btn-dark { @apply btn bg-ink text-ivory hover:bg-burgundy; }
+@utility btn-light { @apply btn border border-ink/80 text-ink hover:bg-ink hover:text-ivory; }
+@utility btn-ghost { @apply btn text-ink hover:bg-sand; }
+@utility btn-danger { @apply btn border border-danger text-danger hover:bg-danger hover:text-white; }
+@utility field { @apply block w-full border border-line bg-paper px-3.5 py-2.5 text-[15px] text-ink placeholder:text-stone/70 transition-colors focus:border-ink focus:outline-none; }
+@utility label { @apply mb-1.5 block text-[11px] font-medium uppercase tracking-[0.18em] text-taupe; }
+@utility img-zoom {
+  & img { transition: transform 1.4s var(--ease-luxe), filter 0.8s ease; }
+  &:hover img { transform: scale(1.045); }
+}
+@utility no-scrollbar { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
+@utility grain {
+  &::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.07; mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+}
+@layer components {
+  .reveal { opacity: 0; transform: translateY(24px); transition: opacity 1s var(--ease-luxe), transform 1.1s var(--ease-luxe); }
+  .reveal.in { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  .reveal { opacity: 1; transform: none; }
+}

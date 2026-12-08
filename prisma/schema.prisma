@@ -1,0 +1,243 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  CREATIVE
+  PRODUCTION
+  MANAGEMENT
+}
+
+enum Library {
+  WEDDING
+  CORPORATE
+}
+
+enum DesignStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum MediaKind {
+  IMAGE
+  VIDEO
+}
+
+enum MediaRole {
+  GALLERY
+  REFERENCE
+  BEFORE
+  AFTER
+}
+
+enum Setting {
+  INDOOR
+  OUTDOOR
+  BOTH
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+model User {
+  id           String     @id @default(cuid())
+  email        String     @unique
+  name         String
+  passwordHash String
+  role         Role       @default(CREATIVE)
+  active       Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  lastLoginAt  DateTime?
+  sessions     Session[]
+  designs      Design[]   @relation("DesignAuthor")
+  media        Media[]
+  activities   Activity[]
+  jobs         Job[]
+}
+
+model Session {
+  id        String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Category {
+  id          String   @id @default(cuid())
+  library     Library
+  name        String
+  slug        String
+  description String?
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  designs     Design[]
+
+  @@unique([library, slug])
+  @@index([library, sortOrder])
+}
+
+model Design {
+  id              String           @id @default(cuid())
+  library         Library
+  categoryId      String
+  category        Category         @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  title           String
+  slug            String           @unique
+  eventName       String?
+  description     String?
+  palette         String[]
+  colorFamilies   String[]
+  materials       String?
+  productionNotes String?
+  dimensions      String?
+  tags            String[]
+  style           String?
+  theme           String?
+  eventType       String?
+  setting         Setting?
+  year            Int?
+  productionType  String?
+  notes           String?
+  status          DesignStatus     @default(PUBLISHED)
+  isFavorite      Boolean          @default(false)
+  isFeatured      Boolean          @default(false)
+  sortOrder       Int              @default(0)
+  coverId         String?          @unique
+  cover           Media?           @relation("DesignCover", fields: [coverId], references: [id], onDelete: SetNull)
+  media           Media[]          @relation("DesignMedia")
+  collections     CollectionItem[]
+  createdById     String?
+  createdBy       User?            @relation("DesignAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([library, categoryId, status])
+  @@index([updatedAt])
+}
+
+model Media {
+  id           String    @id @default(cuid())
+  designId     String?
+  design       Design?   @relation("DesignMedia", fields: [designId], references: [id], onDelete: Cascade)
+  coverOf      Design?   @relation("DesignCover")
+  kind         MediaKind
+  role         MediaRole @default(GALLERY)
+  key          String
+  originalName String?
+  mime         String
+  sizeBytes    BigInt    @default(0)
+  width        Int?
+  height       Int?
+  durationSec  Float?
+  dominant     String?
+  palette      String[]
+  blurData     String?
+  variants     Json?
+  posterKey    String?
+  alt          String?
+  caption      String?
+  sortOrder    Int       @default(0)
+  uploadedById String?
+  uploadedBy   User?     @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime  @default(now())
+
+  @@index([designId, sortOrder])
+  @@index([createdAt])
+}
+
+model Collection {
+  id          String           @id @default(cuid())
+  library     Library?
+  name        String
+  slug        String           @unique
+  description String?
+  isSmart     Boolean          @default(false)
+  isPublic    Boolean          @default(true)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  items       CollectionItem[]
+}
+
+model CollectionItem {
+  collectionId String
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  designId     String
+  design       Design     @relation(fields: [designId], references: [id], onDelete: Cascade)
+  sortOrder    Int        @default(0)
+  addedAt      DateTime   @default(now())
+
+  @@id([collectionId, designId])
+}
+
+model Activity {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action     String
+  entityType String
+  entityId   String?
+  summary    String
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model IntegrationSetting {
+  key       String   @id
+  cipher    String
+  hint      String
+  updatedAt DateTime @updatedAt
+  updatedBy String?
+}
+
+model Job {
+  id          String    @id @default(cuid())
+  type        String
+  status      JobStatus @default(QUEUED)
+  payload     Json
+  result      Json?
+  progress    Int       @default(0)
+  message     String?
+  error       String?
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(3)
+  runAt       DateTime  @default(now())
+  lockedAt    DateTime?
+  finishedAt  DateTime?
+  createdById String?
+  createdBy   User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, runAt])
+  @@index([createdAt])
+}
+
+model Inquiry {
+  id        String   @id @default(cuid())
+  name      String
+  email     String
+  phone     String?
+  eventType String?
+  eventDate String?
+  guests    String?
+  message   String
+  handled   Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
