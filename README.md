@@ -33,6 +33,6 @@ docker compose up -d --build
 docker compose exec web npm run seed
 ```
 
-Put a TLS proxy (Caddy, Nginx, or Railway’s built-in domain) in front of port 3000. On Railway, deploy this repo twice from the same Dockerfile (`ROLE=web` and `ROLE=worker`), add a Postgres plugin, and attach one volume at `/data/storage` to the web service, or use S3/R2 storage so both services share media.
+Put a TLS proxy (Caddy, Nginx, or Railway’s built-in domain) in front of port 3000. On Railway, see [docs-railway.md](docs-railway.md): one service runs the web app and worker together (`ROLE=all`, the default).
 
 Then sign in at `/admin`, change the seeded passwords under Team & roles, and add the Anthropic key under Integrations.

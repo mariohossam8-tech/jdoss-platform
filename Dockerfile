@@ -17,5 +17,5 @@ ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 STORAGE_DIR=/data/storage PORT
 COPY --from=build /app ./
 RUN mkdir -p /data/storage
 EXPOSE 3000
-# ROLE=web (default) or ROLE=worker
-CMD ["sh", "-c", "if [ \"$ROLE\" = worker ]; then npm run worker; else npx prisma migrate deploy && npx next start -p ${PORT}; fi"]
+# ROLE=all (default: web app + worker in one container, sharing one media volume), ROLE=web or ROLE=worker
+CMD ["sh", "/app/start.sh"]
